@@ -67,12 +67,18 @@ def trier_offres_ia(offres):
     print(f"🤖 Analyse IA de {len(offres)} offre(s)...")
     
     try:
-        model_name = os.getenv('GEMINI_MODEL', 'gemini-2.0-flash')
+        # Modèle principal puis modèles de secours si indisponible / sans quota
+        model_candidates = [m for m in [
+            os.getenv('GEMINI_MODEL'),
+            'gemini-3-flash-preview',
+            'gemini-2.5-flash',
+            'gemini-2.5-flash-lite',
+        ] if m]
+        model_candidates = list(dict.fromkeys(model_candidates))
         if USE_GENAI_SDK:
             client = genai.Client(api_key=GEMINI_API_KEY)
         else:
             genai.configure(api_key=GEMINI_API_KEY)
-            model = genai.GenerativeModel(model_name)
         
         # Préparer le prompt
         offres_text = ""
@@ -106,30 +112,38 @@ def trier_offres_ia(offres):
         {offres_text}
         """
         
+        def _call(name):
+            if USE_GENAI_SDK:
+                return client.models.generate_content(model=name, contents=prompt)
+            return genai.GenerativeModel(name).generate_content(prompt)
+
         max_retries = 3
         response = None
-        for attempt in range(max_retries):
-            try:
-                if USE_GENAI_SDK:
-                    response = client.models.generate_content(
-                        model=model_name,
-                        contents=prompt
-                    )
-                else:
-                    response = model.generate_content(prompt)
-                break
-            except Exception as e:
-                error_msg = str(e)
-                if "429" in error_msg or "Quota" in error_msg:
-                    if attempt < max_retries - 1:
-                        match = re.search(r"seconds:\s*(\d+)", error_msg)
+        last_error = None
+        for name in model_candidates:
+            for attempt in range(max_retries):
+                try:
+                    print(f"🤖 Modèle : {name}")
+                    response = _call(name)
+                    break
+                except Exception as e:
+                    last_error = e
+                    error_msg = str(e)
+                    print(f"⚠️ Erreur Gemini ({name}) : {error_msg[:300]}")
+                    is_quota = "429" in error_msg or "quota" in error_msg.lower()
+                    # Quota temporaire (limite/minute) : on attend et on réessaie
+                    if is_quota and "limit: 0" not in error_msg and attempt < max_retries - 1:
+                        match = re.search(r"(?:seconds:\s*|retry in\s*)(\d+)", error_msg)
                         wait = int(match.group(1)) + 2 if match else 60
-                        print(f"⚠️ Quota Gemini atteint. Attente de {wait}s avant réessai ({attempt + 1}/{max_retries})...")
+                        print(f"⏳ Attente de {wait}s avant réessai ({attempt + 1}/{max_retries})...")
                         time.sleep(wait)
                     else:
-                        raise e
-                else:
-                    raise e
+                        break  # modèle indisponible -> modèle suivant
+            if response is not None:
+                break
+
+        if response is None:
+            raise last_error or RuntimeError("Aucun modèle Gemini disponible")
                     
         text_resp = response.text.strip()
         
@@ -138,6 +152,10 @@ def trier_offres_ia(offres):
         if text_resp.startswith('```'): text_resp = text_resp[3:]
         if text_resp.endswith('```'): text_resp = text_resp[:-3]
         text_resp = text_resp.strip()
+        # Extraire le tableau JSON même s'il y a du texte autour
+        m = re.search(r"\[.*\]", text_resp, re.DOTALL)
+        if m:
+            text_resp = m.group(0)
         
         resultats = json.loads(text_resp)
         
