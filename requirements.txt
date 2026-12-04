@@ -1,2 +1,2 @@
 playwright==1.48.0
-google-genai
+google-genai>=3.2.0
