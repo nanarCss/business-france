@@ -1,0 +1,17 @@
+# Database & logs
+*.db
+*.sqlite
+*.sqlite3
+cron.log
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Environment & OS
+.env
+.DS_Store

@@ -1,0 +1,77 @@
+name: Scraper Japan DevOps (daily)
+
+on:
+    workflow_dispatch:
+    schedule:
+        # Cible ~08:30 Paris (CEST)
+        - cron: "00 3 * * *"
+        # Cible ~18:30 Paris (CEST)
+        - cron: "00 13 * * *"
+
+jobs:
+    run-scraper:
+        runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: job-japan
+        env:
+            PYTHONUNBUFFERED: "1"
+            EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+            EMAIL_TO: ${{ secrets.EMAIL_TO }}
+            EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+            SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+            SMTP_PORT: ${{ secrets.SMTP_PORT }}
+            GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+            ENABLED_SOURCES: "tokyodev,japandev,relocateme,linkedin"
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+
+            - name: Download latest DB artifact (if any)
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  ARTIFACT_ID=$(gh api \
+                    -H "Accept: application/vnd.github+json" \
+                    "/repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+                    --jq '.artifacts | map(select(.name=="jobs_japan_db")) | sort_by(.created_at) | last | .id')
+                  if [ -z "$ARTIFACT_ID" ] || [ "$ARTIFACT_ID" = "null" ]; then
+                    echo "No previous DB artifact found."
+                    exit 0
+                  fi
+                  echo "Downloading artifact ID: $ARTIFACT_ID"
+                  gh api \
+                    -H "Accept: application/vnd.github+json" \
+                    "/repos/${{ github.repository }}/actions/artifacts/${ARTIFACT_ID}/zip" \
+                    > /tmp/jobs_japan_db.zip
+                  unzip -o /tmp/jobs_japan_db.zip -d .
+              continue-on-error: true
+
+            - name: Setup Python
+              uses: actions/setup-python@v5
+              with:
+                  python-version: "3.12"
+                  cache: "pip"
+                  cache-dependency-path: "job-japan/requirements.txt"
+
+            - name: Install dependencies
+              run: |
+                  python -m pip install --upgrade pip
+                  pip install -r requirements.txt
+
+            - name: Run unit tests
+              run: |
+                  pytest -v
+
+            - name: Run scraper
+              run: |
+                  python main.py
+
+            - name: Upload DB artifact
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: jobs_japan_db
+                  path: job-japan/jobs_japan.db
+                  if-no-files-found: warn

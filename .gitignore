@@ -1,7 +1,10 @@
 offres_vie.db
+*.db
 venv/
+.venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+.env
 .DS_Store
 cron.log
-ualh agno hiqt iehf
